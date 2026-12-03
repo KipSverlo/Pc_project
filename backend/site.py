@@ -1,15 +1,10 @@
-"""Данные продавца и тексты витрины.
-
-Всё, что меняется от клиента к клиенту, живёт в `.env`: реквизиты ИП, контакты,
-условия доставки и гарантии. Шаблоны читают значения отсюда и не содержат
-зашитых телефонов и адресов.
-"""
+"""Owner-maintained storefront settings."""
 
 import os
 import re
 
 
-def _value(name: str, default: str = "") -> str:
+def _value(name, default=""):
     return (os.getenv(name) or default).strip()
 
 
@@ -22,27 +17,13 @@ SITE = {
     "email": _value("SELLER_EMAIL"),
     "telegram": _value("SELLER_TELEGRAM").lstrip("@"),
     "address": _value("SELLER_ADDRESS"),
-    "hours": _value("SELLER_HOURS", "Пн–Сб, 10:00–20:00"),
-    "delivery": _value(
-        "SITE_DELIVERY",
-        "Собираем и тестируем ПК перед отправкой. Доставка по городу — курьером, "
-        "по России — СДЭК или другой службой по согласованию. Сроки и стоимость "
-        "подтверждаем до оплаты.",
-    ),
-    "warranty": _value(
-        "SITE_WARRANTY",
-        "На сборку даём 12 месяцев гарантии, на комплектующие действует гарантия "
-        "производителя. Если что-то не запустилось — привозим, диагностируем и "
-        "чиним сами.",
-    ),
-    "payment": _value(
-        "SITE_PAYMENT",
-        "Онлайн-оплаты на сайте нет: сначала согласуем конфигурацию и наличие, "
-        "потом выставляем счёт. Предоплата и окончательный расчёт — по договорённости.",
-    ),
+    "hours": _value("SELLER_HOURS"),
+    "delivery": _value("SITE_DELIVERY", "Условия и стоимость доставки уточните у менеджера."),
+    "warranty": _value("SITE_WARRANTY", "Условия гарантии уточните у менеджера перед оплатой."),
+    "payment": _value("SITE_PAYMENT", "Порядок оплаты согласуется с менеджером."),
 }
 
 SITE["phone_href"] = re.sub(r"[^\d+]", "", SITE["phone"])
-SITE["telegram_url"] = f"https://t.me/{SITE['telegram']}" if SITE["telegram"] else ""
-SITE["has_contacts"] = any(SITE[key] for key in ("phone", "email", "telegram", "address"))
+SITE["telegram_url"] = f"https://t.me/{SITE['telegram']}" if re.fullmatch(r"[A-Za-z0-9_]{5,32}", SITE["telegram"]) else ""
+SITE["has_contacts"] = any(SITE[key] for key in ("phone", "email", "telegram_url", "address"))
 SITE["has_requisites"] = bool(SITE["legal_name"])

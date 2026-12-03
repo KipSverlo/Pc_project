@@ -1,3 +1,16 @@
 {% extends "public.html" %}
 {% block title %}Готовые сборки — NEON / PC{% endblock %}
-{% block content %}<main class="page-width catalog-page"><span class="eyebrow">От идеи к рабочему столу</span><h1>Готовые сборки</h1><p class="lead">Конфигурации из нашего каталога. Наличие и условия уточним перед заказом.</p>{% include "build_cards.html" %}</main>{% endblock %}
+{% block content %}
+<main class="page-width catalog-page">
+  <h1>Готовые сборки</h1>
+  <p class="lead">Конфигурации из нашего каталога. Наличие и условия уточним перед заказом.</p>
+  {% include "build_cards.html" %}
+  <figure class="build-example" data-scroll-reveal>
+    <img src="/static/images/pc-build-example.jpg" alt="Системный блок с подсветкой рядом с монитором" width="1179" height="2230" loading="lazy" decoding="async">
+    <figcaption>
+      <h2>Фото-пример готового ПК</h2>
+      <p>Пример того, как может выглядеть компьютер на рабочем столе. Конкретные детали и внешний вид зависят от выбранной сборки.</p>
+    </figcaption>
+  </figure>
+</main>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "public.html" %}
+{% block title %}{{ item.name }} — {{ site.name }}{% endblock %}
+{% block content %}
+<main class="page-width store-page">
+  <a class="text-link" href="/catalog?category={{ category.id }}">← {{ category.name }}</a>
+  <div class="store-columns">
+    <div class="store-art product-art">{% if item.image_url %}<img src="{{ item.image_url }}" alt="{{ item.name }}">{% else %}<span>Фото скоро появится</span>{% endif %}</div>
+    <section data-scroll-reveal>
+      <h1>{{ item.name }}</h1>
+      {% include "product_flags.html" %}
+      <p>{{ item.description or 'Описание пока не добавлено.' }}</p>
+      <p><strong>{{ item.price|rub }}</strong> · {{ 'Доступно: ' ~ item.stock_quantity if item.stock_quantity else 'Нет в наличии' }}</p>
+      <dl class="spec-list">{% for key, value in item.specs_json.items() %}<dt>{{ labels.get(key, key) }}</dt><dd>{{ value|spec }}</dd>{% else %}<dt>Характеристики</dt><dd>Данные не добавлены</dd>{% endfor %}</dl>
+      <div class="store-actions"><a class="button secondary" href="/compare?category={{ category.id }}&amp;left={{ item.id }}">Сравнить</a>
+      {% if item.stock_quantity %}<a class="button" href="/configurator?part={{ item.id }}">Добавить в конфигуратор</a>{% endif %}</div>
+    </section>
+  </div>
+</main>
+{% endblock %}

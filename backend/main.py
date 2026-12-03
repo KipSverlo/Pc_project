@@ -1,263 +1,225 @@
-import json
+import asyncio
+import logging
 import os
-import re
-import time
-from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
-from urllib.parse import urlparse
-from fastapi import BackgroundTasks, FastAPI, Request, Depends, HTTPException
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, update
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
+
+from .admin import router as admin_router
+from .buyer import router as buyer_router
+from .catalog import FIELDS, compatibility, quote_revision, selection, snapshot
 from .database import ROOT, SessionLocal
-from .models import User, Category, Component, ReadyBuild, Order
-from .security import passwords, csrf_token, check_csrf
-from .catalog import selected_components, snapshot, total
-from .site import SITE
-from .notify import notify_order, telegram_configured
+from .migrations import remove_default_access, upgrade
+from .models import Category, Component, ReadyBuild
+from .notify import live_mode, notify_order
+from .orders import create, expire, CANCELED
+from .security import check_csrf, client_key, rate_limit
+from .web import database, expire_and_notify, json_body, render
 
 secret = os.getenv("SECRET_KEY", "")
 if len(secret) < 32:
     raise RuntimeError("Создайте .env: SECRET_KEY должен содержать минимум 32 символа.")
-app = FastAPI(title="NEON / PC — магазин сборок")
+if os.getenv("APP_MODE", "development") not in ("development", "production"):
+    raise RuntimeError("APP_MODE должен быть development или production.")
+if live_mode() and os.getenv("COOKIE_SECURE") != "true":
+    raise RuntimeError("Для APP_MODE=production включите COOKIE_SECURE=true и HTTPS.")
+
+
+def startup():
+    upgrade()
+    with SessionLocal() as db:
+        remove_default_access(db)
+
+
+async def reservation_worker():
+    while True:
+        try:
+            await run_in_threadpool(expire_and_notify)
+        except Exception:
+            logging.getLogger("pc.reserve").error("Не удалось обработать истёкшие резервы.")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await run_in_threadpool(startup)
+    task = asyncio.create_task(reservation_worker())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="NEON / PC", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=secret, same_site="lax",
                    https_only=os.getenv("COOKIE_SECURE") == "true", max_age=14400)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.mount("/models", StaticFiles(directory=ROOT / "frontend" / "assets" / "models"), name="models")
-templates = Jinja2Templates(directory=ROOT / "templates")
-templates.env.filters["rub"] = lambda value: f"{Decimal(value):,.0f}".replace(",", " ") + " ₽"
-attempts = {}
+app.include_router(admin_router)
+app.include_router(buyer_router)
 
-def database():
-    with SessionLocal() as db:
-        yield db
-
-def admin(request: Request, db=Depends(database)):
-    user = db.get(User, request.session.get("uid")) if request.session.get("uid") else None
-    if not user:
-        raise HTTPException(303, headers={"Location": "/admin/login"})
-    return user
-
-def render(request, name, **context):
-    return templates.TemplateResponse(request=request, name=name,
-        context={"csrf": csrf_token(request), "site": SITE, **context})
 
 @app.middleware("http")
 async def headers(request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; connect-src 'self' blob:; img-src 'self' https: data: blob:; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-    if request.url.path.startswith("/admin"):
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; connect-src 'self' blob:; img-src 'self' https: data: blob:; "
+        "style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+        "script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    )
+    if not request.url.path.startswith(("/static/", "/models/")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
+
+@app.exception_handler(HTTPException)
+async def friendly_error(request, exc):
+    from fastapi.exception_handlers import http_exception_handler
+    if request.url.path.startswith("/api/") or exc.status_code == 303:
+        return await http_exception_handler(request, exc)
+    response = render(request, "error.html", status_code=exc.status_code, detail={
+        404: "Страница не найдена или недоступна в этой сессии.",
+        400: "Проверьте введённые данные.",
+    }.get(exc.status_code, "Не удалось выполнить запрос.") if not isinstance(exc.detail, str)
+        or exc.detail == "Not Found" else exc.detail)
+    response.headers.update(exc.headers or {})
+    return response
+
+
+def visible(query, model):
+    return query.where(model.demo.is_(False)) if live_mode() else query
+
+
+def storefront_builds(db):
+    parts = {item.id: item for item in db.scalars(select(Component))}
+    builds, availability = [], {}
+    for build in db.scalars(visible(select(ReadyBuild), ReadyBuild)):
+        items = [parts.get(item_id) for item_id in build.components_json]
+        if live_mode() and any(item and item.demo for item in items):
+            continue
+        builds.append(build)
+        availability[build.id] = bool(items) and all(item and item.stock_quantity > 0 for item in items)
+    return {"builds": builds, "availability": availability}
+
+
 @app.get("/")
 def landing(request: Request, db=Depends(database)):
-    return render(request, "index.html", builds=db.scalars(select(ReadyBuild)).all())
+    return render(request, "index.html", **storefront_builds(db))
+
 
 @app.get("/builds")
 def builds_page(request: Request, db=Depends(database)):
-    return render(request, "builds.html", builds=db.scalars(select(ReadyBuild)).all())
+    return render(request, "builds.html", **storefront_builds(db))
+
 
 @app.get("/configurator")
 def configurator(request: Request):
     return render(request, "configurator.html")
 
+
 @app.get("/privacy")
 def privacy(request: Request):
     return render(request, "privacy.html")
+
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return RedirectResponse("/static/favicon.svg", 308)
 
+
+@app.get("/catalog")
+def catalog_page(request: Request, category: int = 0, q: str = "", in_stock: bool = False, db=Depends(database)):
+    categories = list(db.scalars(select(Category).order_by(Category.id)))
+    query = visible(select(Component).order_by(Component.name), Component)
+    if category:
+        query = query.where(Component.category_id == category)
+    if in_stock:
+        query = query.where(Component.stock_quantity > 0)
+    terms = q[:100].casefold().split()
+    items = []
+    for item in db.scalars(query):
+        search_fields = f"{item.name} {item.specs_json}".casefold()
+        if all(term in search_fields for term in terms):
+            items.append(item)
+    return render(request, "catalog.html", categories=categories, items=items, selected=category,
+                  q=q[:100], in_stock=in_stock)
+
+
+@app.get("/catalog/{item_id}")
+def product_page(item_id: int, request: Request, db=Depends(database)):
+    item = db.get(Component, item_id)
+    if item is None or (live_mode() and item.demo):
+        raise HTTPException(404)
+    return render(request, "product.html", item=item, category=db.get(Category, item.category_id))
+
+
+@app.get("/compare")
+def compare(request: Request, category: int = 0, left: int = 0, right: int = 0, db=Depends(database)):
+    categories = list(db.scalars(select(Category).order_by(Category.id)))
+    chosen = next((c for c in categories if c.id == category), None)
+    chosen = chosen or next((c for c in categories if c.name == "Видеокарта"), None)
+    items = list(db.scalars(visible(select(Component).where(Component.category_id == chosen.id)
+                                   .order_by(Component.name), Component))) if chosen else []
+    by_id = {c.id: c for c in items}
+    pair = [by_id[left], by_id[right]] if left in by_id and right in by_id and left != right else []
+    fields = dict.fromkeys((*FIELDS.get(chosen.name if chosen else "", ()),
+                            *(k for item in pair for k in item.specs_json)))
+    return render(request, "compare.html", categories=categories, chosen=chosen, items=items, pair=pair,
+                  fields=fields, left=left, right=right)
+
+
 @app.get("/api/catalog")
 def catalog(db=Depends(database)):
-    model_names = {'Процессор': 'cpu', 'Материнская плата': 'motherboard', 'ОЗУ': 'ram', 'Видеокарта': 'gpu', 'Накопитель': 'storage'}
-    category_models = {c.id: model_names.get(c.name) for c in db.scalars(select(Category))}
-    def model_url(component):
-        name = category_models.get(component.category_id)
-        path = ROOT / "frontend" / "assets" / "models" / f"{name}.glb"
-        return f"/models/{name}.glb" if name and path.is_file() else None
-    return {"categories": [{"id": c.id, "name": c.name} for c in db.scalars(select(Category))],
-            "components": [{"id": c.id, "category_id": c.category_id, "name": c.name,
-                "specs_json": c.specs_json, "price": str(c.price), "stock_quantity": c.stock_quantity,
-                "image_url": c.image_url, "model_url": model_url(c)} for c in db.scalars(select(Component))]}
+    names = {"Процессор": "cpu", "Материнская плата": "motherboard", "ОЗУ": "ram",
+             "Видеокарта": "gpu", "Накопитель": "storage"}
+    categories = list(db.scalars(select(Category).order_by(Category.id)))
+    models = {c.id: names.get(c.name) for c in categories}
+    parts = []
+    for component in db.scalars(visible(select(Component).order_by(Component.id), Component)):
+        name = models.get(component.category_id)
+        model = f"/models/{name}.glb" if name and (ROOT / "frontend/assets/models" / f"{name}.glb").is_file() else None
+        parts.append({"id": component.id, "category_id": component.category_id, "name": component.name,
+                      "specs_json": component.specs_json, "price": str(component.price),
+                      "stock_quantity": component.stock_quantity, "image_url": component.image_url,
+                      "model_url": model, "demo": component.demo, "needs_review": component.needs_review})
+    return {"categories": [{"id": c.id, "name": c.name} for c in categories], "components": parts}
+
+
+@app.post("/api/quote")
+def quote(request: Request, data=Depends(json_body), db=Depends(database)):
+    check_csrf(request, request.headers.get("X-CSRF-Token"))
+    rate_limit(("quote", client_key(request)), 180, 60)
+    build, items, amount = selection(db, data)
+    if live_mode() and ((build and build.demo) or any(item.demo for item in items)):
+        raise HTTPException(404)
+    return {"components": snapshot(items), "total_price": str(amount), "name": build.name if build else None,
+            "revision": quote_revision(build, items, amount),
+            "demo": bool(build and build.demo) or any(i.demo for i in items),
+            "needs_review": bool(build and build.needs_review) or any(i.needs_review for i in items),
+            "out_of_stock": [i.name for i in items if i.stock_quantity < 1], **compatibility(db, items)}
+
 
 @app.post("/api/orders", status_code=201)
-async def create_order(request: Request, background_tasks: BackgroundTasks, db=Depends(database)):
+def create_order(request: Request, background: BackgroundTasks, data=Depends(json_body), db=Depends(database)):
     check_csrf(request, request.headers.get("X-CSRF-Token"))
-    try:
-        data = await request.json()
-    except ValueError:
-        raise HTTPException(400, "Некорректный JSON.")
-    if not isinstance(data, dict):
-        raise HTTPException(400, "Ожидается объект заказа.")
-    name, phone = str(data.get("customer_name", "")).strip(), str(data.get("phone", "")).strip()
-    if not 2 <= len(name) <= 100 or not re.fullmatch(r"[+\d ()-]{10,25}", phone) or not 10 <= len(re.sub(r"\D", "", phone)) <= 15:
-        raise HTTPException(400, "Укажите имя и корректный телефон (10–15 цифр).")
-    if data.get("consent") not in (True, "on", "true", "1", 1):
-        raise HTTPException(400, "Без согласия на обработку персональных данных заявку принять нельзя.")
-    kind = data.get("type")
-    if kind == "ready":
-        build_id = data.get("build_id")
-        if type(build_id) is not int:
-            raise HTTPException(400, "Выберите сборку.")
-        build = db.get(ReadyBuild, build_id)
-        if not build:
-            raise HTTPException(404, "Сборка не найдена.")
-        ids = build.components_json
-        amount = build.price
-    elif kind == "config":
-        ids = data.get("component_ids")
-    else:
-        raise HTTPException(400, "Неизвестный тип заказа.")
-    if not isinstance(ids, list) or not ids or len(ids) > 50 or any(type(i) is not int for i in ids):
-        raise HTTPException(400, "Неверный состав заказа.")
-    items = selected_components(db, ids)
-    if kind == "config":
-        amount = total(items)
-    # Условный UPDATE резервирует остатки атомарно; при ошибке вся транзакция откатывается.
-    for item in sorted(items, key=lambda i: i.id):
-        result = db.execute(update(Component).where(Component.id == item.id, Component.stock_quantity > 0)
-                            .values(stock_quantity=Component.stock_quantity - 1))
-        if result.rowcount != 1:
-            db.rollback()
-            raise HTTPException(409, "Товар закончился. Обновите каталог.")
-    details = {"components": snapshot(items), "consent": {
-        "policy": "/privacy", "accepted": True,
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}}
-    if kind == "ready":
-        details["build_name"] = build.name
-    order = Order(customer_name=name, phone=phone, type=kind, details_json=details, total_price=amount)
-    db.add(order)
-    db.commit()
-    background_tasks.add_task(notify_order, order.id, name, phone, kind,
-        str(order.total_price), details["components"], details.get("build_name"))
-    return {"id": order.id, "message": "Спасибо, мы свяжемся с вами", "total_price": str(order.total_price)}
-
-@app.get("/admin/login")
-def login_page(request: Request):
-    return render(request, "login.html", error=None)
-
-@app.post("/admin/login")
-async def login(request: Request, db=Depends(database)):
-    form = await request.form()
-    check_csrf(request, form.get("csrf"))
-    ip = request.client.host
-    now = time.monotonic()
-    attempts[ip] = [stamp for stamp in attempts.get(ip, []) if now - stamp < 300]
-    if len(attempts[ip]) >= 10:
-        raise HTTPException(429, "Слишком много попыток. Повторите через 5 минут.")
-    user = db.scalar(select(User).where(User.username == str(form.get("username", ""))))
-    if not user or not passwords.verify(str(form.get("password", "")), user.password_hash):
-        attempts[ip].append(now)
-        return render(request, "login.html", error="Неверный логин или пароль")
-    attempts.pop(ip, None)
-    request.session.clear()
-    request.session["uid"] = user.id
-    return RedirectResponse("/admin", 303)
-
-@app.post("/admin/logout")
-async def logout(request: Request, user=Depends(admin)):
-    form = await request.form()
-    check_csrf(request, form.get("csrf"))
-    request.session.clear()
-    return RedirectResponse("/", 303)
-
-@app.get("/admin")
-def dashboard(request: Request, user=Depends(admin), db=Depends(database)):
-    return render(request, "admin.html", components=db.scalars(select(Component)).all(),
-        categories=db.scalars(select(Category)).all(), builds=db.scalars(select(ReadyBuild)).all(),
-        orders=db.scalars(select(Order).order_by(Order.created_at.desc())).all(),
-        telegram=telegram_configured())
-
-def model_for(kind):
-    if kind not in ("components", "builds"):
-        raise HTTPException(404)
-    return Component if kind == "components" else ReadyBuild
-
-@app.get("/admin/{kind}/edit/{item_id}")
-def edit_page(kind: str, item_id: int, request: Request, user=Depends(admin), db=Depends(database)):
-    model = model_for(kind)
-    item = db.get(model, item_id) if item_id else None
-    if item_id and not item:
-        raise HTTPException(404)
-    return render(request, "edit.html", item=item, kind=kind,
-                  categories=db.scalars(select(Category)).all(), error=None)
-
-@app.post("/admin/{kind}/save")
-async def save(kind: str, request: Request, user=Depends(admin), db=Depends(database)):
-    model = model_for(kind)
-    form = await request.form()
-    check_csrf(request, form.get("csrf"))
-    try:
-        item_id = int(form.get("id", 0))
-        item = db.get(model, item_id) if item_id else model()
-        if item is None:
-            raise ValueError("Запись не найдена")
-        name = str(form.get("name", "")).strip()
-        price = Decimal(str(form.get("price", "")))
-        url = str(form.get("image_url", "")).strip()
-        if not name or len(name) > 200 or not price.is_finite() or price < 0 or price > 99999999 or price.as_tuple().exponent < -2:
-            raise ValueError("Проверьте название и цену (до двух знаков после запятой)")
-        if url and (urlparse(url).scheme != "https" or not urlparse(url).netloc):
-            raise ValueError("Фото: укажите HTTPS-ссылку или оставьте поле пустым")
-        values = dict(name=name, price=price, image_url=url)
-        if kind == "components":
-            category_id = int(form.get("category_id", 0))
-            specs = json.loads(str(form.get("specs_json", "{}")))
-            stock = int(form.get("stock_quantity", 0))
-            if not db.get(Category, category_id) or not isinstance(specs, dict) or not 0 <= stock <= 100000:
-                raise ValueError("Проверьте категорию, JSON характеристик и остаток")
-            category = db.get(Category, category_id).name
-            required = {"Процессор": ("socket", "ram_type"), "Материнская плата": ("socket", "ram_type"), "ОЗУ": ("ram_type",)}.get(category, ())
-            if any(not isinstance(specs.get(key), str) or not specs[key].strip() for key in required):
-                raise ValueError("Обязательные характеристики: " + ", ".join(required))
-            values.update(category_id=category_id, specs_json=specs, stock_quantity=stock)
-        else:
-            ids = json.loads(str(form.get("components_json", "[]")))
-            if not isinstance(ids, list) or any(type(i) is not int for i in ids):
-                raise ValueError("Состав: JSON-массив ID комплектующих")
-            selected_components(db, ids)
-            values.update(description=str(form.get("description", ""))[:5000], components_json=ids)
-        for key, value in values.items():
-            setattr(item, key, value)
-        db.add(item)
-        db.commit()
-    except (ValueError, InvalidOperation) as exc:
-        db.rollback()
-        raise HTTPException(400, str(exc))
-    return RedirectResponse("/admin", 303)
-
-@app.post("/admin/{kind}/delete/{item_id}")
-async def delete(kind: str, item_id: int, request: Request, user=Depends(admin), db=Depends(database)):
-    form = await request.form()
-    check_csrf(request, form.get("csrf"))
-    item = db.get(model_for(kind), item_id)
-    if not item:
-        raise HTTPException(404)
-    if kind == "components" and any(item_id in b.components_json for b in db.scalars(select(ReadyBuild))):
-        raise HTTPException(409, "Комплектующее входит в готовую сборку. Сначала измените её состав.")
-    db.delete(item)
-    db.commit()
-    return RedirectResponse("/admin", 303)
-
-@app.post("/admin/orders/{order_id}/status")
-async def status(order_id: int, request: Request, user=Depends(admin), db=Depends(database)):
-    form = await request.form()
-    check_csrf(request, form.get("csrf"))
-    order = db.get(Order, order_id)
-    if not order:
-        raise HTTPException(404)
-    transitions = {"Новый": "В работе", "В работе": "Выполнен"}
-    if form.get("status") != transitions.get(order.status):
-        raise HTTPException(400, "Недопустимый переход статуса")
-    order.status = form["status"]
-    db.commit()
-    return RedirectResponse("/admin", 303)
+    rate_limit(("create", client_key(request)), 12, 600)
+    expired = expire(db)
+    db.rollback()
+    order, code, created = create(db, data, request.session, allow_demo=not live_mode())
+    for order_id in expired:
+        background.add_task(notify_order, order_id, CANCELED)
+    if created:
+        background.add_task(notify_order, order.id, "Новый заказ")
+    return {"id": order.id, "url": f"/orders/{order.id}", "recovery_code": code,
+            "message": "Заказ оформлен.", "total_price": str(order.total_price)}
 

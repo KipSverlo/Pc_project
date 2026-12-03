@@ -9,18 +9,22 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{ site.name }}">
   <meta property="og:title" content="{% block ogtitle %}NEON / PC — собери свой компьютер{% endblock %}">
-  <meta property="og:description" content="{% block ogdescription %}3D-конфигуратор с проверкой сокета и памяти. Собираем, тестируем и доставляем ПК под твои задачи.{% endblock %}">
+  <meta property="og:description" content="{% block ogdescription %}Каталог комплектующих и готовых ПК, сравнение и 3D-конфигуратор.{% endblock %}">
   <meta property="og:locale" content="ru_RU">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/product.css">
+  <link rel="stylesheet" href="/static/store.css">
+  <link rel="stylesheet" href="/static/motion.css">
+  <script src="/static/motion.js" defer></script>
   {% block scripts %}<script type="module" src="/static/public.js"></script>{% endblock %}
 </head>
 <body class="{% block bodyclass %}public-site{% endblock %}">
 <header class="site-header"><a class="logo" href="/" aria-label="{{ site.name }}, главная"><span class="logo-mark">N</span>NEON<span class="logo-slash">/</span>PC</a>
-  <nav aria-label="Основная навигация"><a href="/configurator">Конфигуратор</a><a href="/builds">Готовые сборки</a><a href="/#delivery">Доставка</a><a href="/#contacts">Контакты</a></nav>
+  <nav aria-label="Основная навигация"><a href="/configurator">Конфигуратор</a><a href="/builds">Готовые сборки</a><a href="/catalog">Каталог</a><a href="/compare">Сравнение</a><a href="/orders">Мои заказы</a></nav>
+  <details id="mobile-links"><summary>Меню</summary><div><a href="/catalog">Каталог</a><a href="/builds">Готовые сборки</a><a href="/compare">Сравнение</a><a href="/orders">Мои заказы</a></div></details>
   <a class="button compact" href="/configurator">Собрать ПК <span aria-hidden="true">↗</span></a>
 </header>
 {% block content %}{% endblock %}
@@ -34,11 +38,12 @@
 </footer>{% endblock %}
 <dialog id="checkout" aria-labelledby="checkout-title"><form id="order-form">
   <button type="button" id="close-checkout" class="icon-button close" aria-label="Закрыть">×</button>
-  <span class="eyebrow">Последний шаг</span><h2 id="checkout-title">Обсудим твою сборку</h2>
-  <p>Оставь контакты. Уточним наличие, комплектацию и условия заказа.</p>
+  <h2 id="checkout-title">Оформление заказа</h2>
+  <div id="checkout-summary" aria-live="polite"></div>
   <label>Имя<input name="customer_name" minlength="2" maxlength="100" autocomplete="name" required></label>
   <label>Телефон<input name="phone" type="tel" minlength="10" maxlength="25" autocomplete="tel" placeholder="+7 (999) 000-00-00" required></label>
+  <label>Telegram для связи (необязательно)<input name="telegram" maxlength="33" placeholder="@username" autocomplete="off"></label>
   <label class="consent"><input type="checkbox" name="consent" required> <span>Согласен с <a href="/privacy" target="_blank" rel="noopener">политикой конфиденциальности</a> и обработкой персональных данных</span></label>
-  <p id="order-message" role="status"></p><button type="submit" class="button full">Отправить заявку</button>
+  <p id="order-message" role="status"></p><button type="submit" class="button full" disabled>Оформить заказ</button>
 </form></dialog>
 </body></html>

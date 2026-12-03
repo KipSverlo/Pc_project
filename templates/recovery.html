@@ -1,0 +1,5 @@
+{% extends "public.html" %}
+{% block title %}Код доступа к заказу — {{ site.name }}{% endblock %}
+{% block content %}
+<main class="page-width store-page"><section class="store-panel edit-panel"><h1>Новый код доступа</h1><p>Скопируйте код. Он действует 7 дней и подходит для одного входа через «Мои заказы».</p><label>Код для заказа №{{ order_id }}<input value="{{ code }}" readonly></label><a class="button secondary" href="/orders/{{ order_id }}">Вернуться к заказу</a></section></main>
+{% endblock %}

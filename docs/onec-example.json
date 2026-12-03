@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "products": [
+    {
+      "external_id": "PC-TRAINING-SATA-001",
+      "category": "Накопитель",
+      "name": "Тест обмена · SSD SATA 960 ГБ",
+      "price": "4590.00",
+      "physical_stock": 8,
+      "specs": {"interface": "SATA", "capacity": "960 ГБ"}
+    },
+    {
+      "external_id": "PC-TRAINING-NVME-002",
+      "category": "Накопитель",
+      "name": "Тест обмена · SSD NVMe 480 ГБ",
+      "price": "3390.00",
+      "physical_stock": 13,
+      "specs": {"interface": "M.2 NVMe", "capacity": "480 ГБ"}
+    }
+  ]
+}

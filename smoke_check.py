@@ -7,7 +7,7 @@ from backend.database import ROOT
 
 load_dotenv(ROOT / ".env")
 with httpx.Client(base_url="http://127.0.0.1:8000", follow_redirects=True) as client:
-    for path in ("/", "/configurator", "/admin/login", "/api/catalog"):
+    for path in ("/", "/catalog", "/compare", "/configurator", "/orders", "/admin/login", "/api/catalog"):
         response = client.get(path)
         response.raise_for_status()
         print(path, response.status_code)
@@ -16,6 +16,6 @@ with httpx.Client(base_url="http://127.0.0.1:8000", follow_redirects=True) as cl
     response = client.post("/admin/login", data={"csrf": token,
         "username": os.environ["ADMIN_USERNAME"], "password": os.environ["ADMIN_PASSWORD"]})
     assert response.status_code == 200 and response.url.path == "/admin", "Вход не выполнен"
-    assert "Магазин под контролем" in response.text
+    assert "Панель управления" in response.text
     print("Authenticated /admin: 200 OK")
 

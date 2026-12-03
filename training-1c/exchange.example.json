@@ -1,0 +1,19 @@
+{
+"version": 1,
+"products": [
+{
+"external_id": "PC-TRAINING-NVME-002",
+"category": "Накопитель",
+"name": "Тест обмена · SSD NVMe 48",
+"price": 3390,
+"physical_stock": 13
+},
+{
+"external_id": "PC-TRAINING-SATA-001",
+"category": "Накопитель",
+"name": "Тест обмена · SSD SATA 96",
+"price": 4590,
+"physical_stock": 8
+}
+]
+}

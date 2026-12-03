@@ -1,0 +1,45 @@
+{% extends "public.html" %}
+{% block title %}Заказ №{{ order.id }} — {{ site.name }}{% endblock %}
+{% block scripts %}<script src="/static/order.js" defer></script>{% endblock %}
+{% block content %}
+{% set root = ('/admin' if staff else '') ~ '/orders/' ~ order.id %}
+<main class="page-width store-page" id="order-page" data-root="{{ root }}" data-latest="{{ latest }}" data-status="{{ order.status }}" data-payment="{{ order.payment_status }}">
+  <a class="text-link" href="{{ '/admin' if staff else '/orders' }}">← {{ 'Панель управления' if staff else 'Мои заказы' }}</a>
+  <h1>Заказ №{{ order.id }}</h1>
+  {% if order.details_json.demo %}<p class="store-note">Демонстрационный заказ.</p>{% endif %}
+  {% if not staff %}<section class="store-panel" id="recovery-panel" hidden><h2>Сохраните код доступа</h2><p>Код можно один раз использовать для входа в другом браузере в течение 7 дней. Скопируйте его до закрытия страницы.</p><label>Код доступа<input id="recovery-code" readonly></label><button type="button" class="button secondary" id="saved-code">Код сохранён</button></section>{% endif %}
+  <div class="store-columns">
+    <section class="store-panel">
+      <h2>Состав</h2>
+      {% if order.details_json.build_name %}<p><strong>{{ order.details_json.build_name }}</strong></p>{% endif %}
+      <ul>{% for c in order.details_json.components %}<li>{{ c.name }} · {{ c.quantity|default(1) }} шт. · {{ c.price|rub }}{% if c.specs %}<details><summary>Характеристики на момент заказа</summary><dl class="spec-list">{% for key, value in c.specs.items() %}<dt>{{ labels.get(key, key) }}</dt><dd>{{ value|spec }}</dd>{% endfor %}</dl></details>{% endif %}</li>{% endfor %}</ul>
+      <p><strong>Итого {{ order.total_price|rub }}</strong></p>
+      {% for check in order.details_json.get('compatibility', {}).get('checks', []) %}<p class="store-note">{{ check }}</p>{% endfor %}
+    </section>
+    <section class="store-panel">
+      <h2>Состояние</h2>
+      <dl class="spec-list"><dt>Заказ</dt><dd>{{ order.status }}</dd><dt>Оплата</dt><dd>{{ order.payment_status }}</dd><dt>Подтверждено</dt><dd>{{ order.paid_amount|rub }}</dd>
+        {% if order.reserve_until %}<dt>Резерв до</dt><dd>{{ order.reserve_until.strftime('%d.%m.%Y %H:%M') }} UTC</dd>{% endif %}
+        {% if staff %}<dt>Имя</dt><dd>{{ order.customer_name }}</dd><dt>Телефон</dt><dd>{{ order.phone }}</dd>{% if order.telegram %}<dt>Telegram</dt><dd>@{{ order.telegram }}</dd>{% endif %}{% endif %}
+      </dl>
+      {% if not staff %}<p>Онлайн-оплата на сайте отключена. Условия оплаты можно уточнить у менеджера в чате.</p><details><summary>Вход с другого устройства</summary><p>Новый код заменит ранее выданный.</p><form method="post" action="{{ root }}/recovery-code"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button secondary">Получить новый код доступа</button></form></details>{% endif %}
+    </section>
+  </div>
+  {% if staff %}
+  <div class="store-columns">
+    {% if statuses %}<section class="store-panel"><h2>Статус заказа</h2><form method="post" action="{{ root }}/status"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Новый статус<select name="status">{% for state in statuses %}<option>{{ state }}</option>{% endfor %}</select></label><label>Комментарий<textarea name="comment" required maxlength="1000"></textarea></label><label class="check-row"><input type="checkbox" name="confirm" value="yes"> Подтверждаю отмену, если выбрана</label><button class="button">Сохранить статус</button></form></section>{% endif %}
+    {% if payments %}<section class="store-panel"><h2>Платёжная отметка</h2><form method="post" action="{{ root }}/payment"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Новый статус<select name="payment">{% for state in payments %}<option>{{ state }}</option>{% endfor %}</select></label><label>Подтверждённая сумма за всё время, ₽<input type="number" name="amount" step="0.01" min="0" max="{{ order.total_price }}" placeholder="Для предоплаты, частичной или полной оплаты"></label><label>Комментарий<textarea name="comment" required maxlength="1000"></textarea></label><button class="button">Сохранить отметку</button></form></section>{% endif %}
+  </div>
+  <section class="store-panel"><h2>История</h2><ul class="history-list">{% for event in history %}<li><strong>{{ event.new_value }}</strong>{% if event.amount is not none %} · {{ event.amount|rub }}{% endif %}<small>{{ event.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ event.author }}{% if event.old_value %} · Было: {{ event.old_value }}{% endif %}</small><p>{{ event.comment }}</p></li>{% else %}<li>История для этого заказа пока пуста.</li>{% endfor %}</ul></section>
+  {% endif %}
+  <section class="store-panel" id="chat" data-scroll-reveal>
+    <div class="section-heading"><h2>Переписка по заказу</h2><a class="text-link" href="{{ root }}#chat">Обновить</a></div>
+    <p>{% if older %}<a href="{{ root }}?before={{ messages[0].id }}#chat">Предыдущие сообщения</a> · {% endif %}{% if older or request.query_params.get('before') %}<a href="{{ root }}#chat">Последние сообщения</a>{% endif %}</p>
+    <ol class="chat-list">
+    {% for msg in messages %}<li class="{{ 'chat-own' if msg.staff == staff else '' }}"><div><strong>{{ msg.author }}</strong> <time>{{ msg.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% if msg.staff != staff and not msg.read_at %}<span class="store-note">Новое</span>{% endif %}</div><p>{{ msg.text }}</p></li>
+    {% else %}<li>Сообщений пока нет.</li>{% endfor %}
+    </ol>
+    <form method="post" action="{{ root }}/messages" id="message-form"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Сообщение<textarea name="message" required maxlength="2000" rows="3"></textarea></label><button class="button">Отправить</button></form>
+  </section>
+</main>
+{% endblock %}

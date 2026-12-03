@@ -1,0 +1,3 @@
+{% extends "public.html" %}
+{% block title %}Ошибка — {{ site.name }}{% endblock %}
+{% block content %}<main class="page-width store-page"><h1>Не удалось открыть страницу</h1><p role="alert">{{ detail }}</p><p><a class="button secondary" href="/orders">Мои заказы</a> <a class="button secondary" href="/catalog">Каталог</a></p></main>{% endblock %}

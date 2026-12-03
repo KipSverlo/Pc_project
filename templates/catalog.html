@@ -1,0 +1,29 @@
+{% extends "public.html" %}
+{% block title %}Комплектующие — {{ site.name }}{% endblock %}
+{% block content %}
+<main class="page-width store-page">
+  <div class="section-heading"><h1>Комплектующие</h1><a class="button secondary" href="/compare">Сравнить</a></div>
+  <form class="store-filters" method="get">
+    <label>Категория <select name="category"><option value="0">Все категории</option>{% for cat in categories %}<option value="{{ cat.id }}" {% if cat.id == selected %}selected{% endif %}>{{ cat.name }}</option>{% endfor %}</select></label>
+    <label>Поиск <input type="search" name="q" value="{{ q }}" maxlength="100" placeholder="Название, AM5, DDR5…"></label>
+    <label class="check-row"><input type="checkbox" name="in_stock" value="true" {% if in_stock %}checked{% endif %}> В наличии</label>
+    <button class="button">Найти</button><a href="/catalog">Сбросить</a>
+  </form>
+  <div class="store-grid">
+  {% for item in items %}
+    <article class="store-card">
+      <a class="store-art" href="/catalog/{{ item.id }}">{% if item.image_url %}<img src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy">{% else %}<span>Фото скоро появится</span>{% endif %}</a>
+      <div class="store-card-body">
+        <h2><a href="/catalog/{{ item.id }}">{{ item.name }}</a></h2>
+        {% include "product_flags.html" %}
+        {% for key, value in item.specs_json.items() %}{% if loop.index <= 3 %}<small>{{ labels.get(key, key) }} · {{ value|spec }}</small>{% endif %}{% endfor %}
+        <p><strong>{{ item.price|rub }}</strong> · {{ 'Доступно: ' ~ item.stock_quantity if item.stock_quantity else 'Нет в наличии' }}</p>
+        <a class="text-link" href="/compare?category={{ item.category_id }}&amp;left={{ item.id }}">К сравнению ↗</a>
+      </div>
+    </article>
+  {% else %}
+    <p>Товары по этим условиям не найдены.</p>
+  {% endfor %}
+  </div>
+</main>
+{% endblock %}

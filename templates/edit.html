@@ -1,11 +1,39 @@
-{% extends "base.html" %}{% block bodyclass %}admin-page{% endblock %}{% block content %}
-<main class="edit-box"><a href="/admin">← Назад в панель</a><h1>{{ 'Редактирование' if item else 'Новая запись' }}</h1>
-<form method="post" action="/admin/{{ kind }}/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ item.id if item else 0 }}">
-<label>Название<input name="name" value="{{ item.name if item else '' }}" required maxlength="200"></label>
-<label>Цена, ₽<input type="number" name="price" min="0" max="99999999" step="0.01" value="{{ item.price if item else '' }}" required></label>
-<label>Фото — ссылка HTTPS<input type="url" name="image_url" value="{{ item.image_url if item else '' }}" placeholder="https://..."></label>
-{% if kind == 'components' %}<label>Категория<select name="category_id">{% for c in categories %}<option value="{{ c.id }}" {% if item and item.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
-<label>Остаток<input type="number" name="stock_quantity" min="0" max="100000" value="{{ item.stock_quantity if item else 0 }}" required></label>
-<label>Характеристики (JSON)<textarea name="specs_json" rows="6" required>{{ item.specs_json|tojson(indent=2) if item else '{"socket": "LGA1700", "ram_type": "DDR5"}' }}</textarea></label><p class="muted">CPU и плата: socket + ram_type. Память: ram_type. Значения должны совпадать точно.</p>
-{% else %}<label>Описание<textarea name="description" rows="4">{{ item.description if item else '' }}</textarea></label><label>Состав (JSON-массив ID из таблицы комплектующих)<textarea name="components_json" rows="4" required>{{ item.components_json|tojson if item else '[]' }}</textarea></label><p class="muted">Например [1, 3, 5, 7]. По одному товару из категории; состав проверяется на совместимость.</p>{% endif %}
-<button class="button">Сохранить</button></form></main>{% endblock %}
+{% extends "public.html" %}
+{% block title %}Редактирование каталога — {{ site.name }}{% endblock %}
+{% block content %}
+<main class="page-width store-page">
+  <a class="text-link" href="/admin">← Панель управления</a>
+  <section class="store-panel edit-panel">
+    <h1>{{ 'Изменить' if item else 'Добавить' }} {{ 'товар' if kind == 'components' else 'сборку' }}</h1>
+    <form method="post" action="/admin/{{ kind }}/save">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ item.id if item else 0 }}">
+      <label>Название<input name="name" maxlength="200" value="{{ item.name if item else '' }}" required></label>
+      <label>Цена, ₽<input type="number" name="price" min="0" max="99999999" step="0.01" value="{{ item.price if item else '' }}" required></label>
+      <label>Изображение (HTTPS URL)<input type="url" name="image_url" maxlength="1000" value="{{ item.image_url or '' if item else '' }}"></label>
+      <label>Описание<textarea name="description" maxlength="5000" rows="4">{{ item.description or '' if item else '' }}</textarea></label>
+      <label class="check-row"><input type="checkbox" name="needs_review" {% if not item or item.needs_review %}checked{% endif %}> Цена, наличие или характеристики требуют уточнения</label>
+      <label class="check-row"><input type="checkbox" name="demo" {% if item and item.demo %}checked{% endif %}> Демонстрационная позиция</label>
+      {% if kind == 'components' %}
+        <label>Категория<select name="category_id" required>{% for cat in categories %}<option value="{{ cat.id }}" {% if item and item.category_id == cat.id %}selected{% endif %}>{{ cat.name }}</option>{% endfor %}</select></label>
+        {% if item %}<input type="hidden" name="expected_stock" value="{{ item.stock_quantity }}"><input type="hidden" name="original_category" value="{{ item.category_id }}">{% endif %}
+        <label>Доступный остаток без резервов<input type="number" name="stock_quantity" min="0" max="100000" value="{{ item.stock_quantity if item else 0 }}" required></label>
+        {% if fields %}
+        <fieldset><legend>Основные характеристики категории</legend><p>Укажите текст, число, JSON-список или JSON-объект. Пустое поле означает отсутствие данных. При смене категории сохраните товар, затем откройте его для ввода полей новой категории.</p>
+        {% for key in fields %}<label>{{ labels[key] }}<input name="spec_{{ key }}" value="{{ (item.specs_json[key]|tojson) if key in item.specs_json else '' }}"></label>{% endfor %}</fieldset>
+        {% endif %}
+        <label>{{ 'Дополнительные характеристики' if fields else 'Характеристики' }} (JSON)<textarea name="specs_json" rows="4">{{ extra_specs|tojson }}</textarea></label>
+        <p>Название ключа определяет проверку. Справочник полей приведён в README.</p>
+        {% if not category or category.name == 'Видеокарта' or item.benchmarks %}
+        <label>Проверенные измерения FPS (JSON)<textarea name="benchmarks" rows="5">{{ item.benchmarks|tojson if item else '[]' }}</textarea></label>
+        <p>Массив объектов с полями game, model, resolution, settings, conditions, source (HTTPS), updated (ГГГГ-ММ-ДД), fps (число). Для пустого набора укажите [].</p>
+        {% endif %}
+        {% if mapping %}<p>Связь обмена {{ mapping.source }} · {{ mapping.external_id }}</p>{% else %}<label>Внешний ID для сопоставления с 1С<input name="external_id" maxlength="150"></label>{% endif %}
+      {% else %}
+        <label>Состав (JSON-массив ID комплектующих)<textarea name="components_json" rows="4" required>{{ item.components_json|tojson if item else '[]' }}</textarea></label>
+        <p>По одному товару каждой категории. Например [1, 3, 5, 7].</p>
+      {% endif %}
+      <button class="button">Сохранить</button>
+    </form>
+  </section>
+</main>
+{% endblock %}

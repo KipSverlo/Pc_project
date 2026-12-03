@@ -11,3 +11,11 @@ backups/
 inspect-*.mjs
 verify-assembly.mjs
 static/model-loading.fragment
+
+.env.*
+!.env.example
+*.1CL
+*.cfl
+1Cv8Log/
+1Cv8FTxt/
+1Cv8JobScheduler/
